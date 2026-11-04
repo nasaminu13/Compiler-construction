@@ -475,15 +475,23 @@ impl Parser {
     fn synchronise(&mut self) {
         self.depth = 0;
 
-        while !self.at_end() {
-            self.current += 1;
+        if self.at_end() {
+            return;
+        }
 
+        self.current += 1;
+
+        loop {
             if self.previous().kind == TokenType::Semicolon {
                 return;
             }
 
+            if self.at_end() {
+                return;
+            }
+
             if matches!(
-                self.previous().kind,
+                self.peek().kind,
                 TokenType::Fun
                     | TokenType::Var
                     | TokenType::If
@@ -493,6 +501,8 @@ impl Parser {
             ) {
                 return;
             }
+
+            self.current += 1;
         }
     }
 
