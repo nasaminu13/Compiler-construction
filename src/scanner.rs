@@ -110,7 +110,10 @@ impl Scanner {
         _ if character.is_ascii_digit() => {
             self.number();
         }
-
+        
+        _ if character.is_ascii_alphabetic() || character == '_' => {
+    self.identifier();
+}
 
         _ => {
             self.error(
@@ -159,11 +162,19 @@ impl Scanner {
     self.add(TokenType::Number);
 }
 
-    fn identifier(&mut self) {
-        // TODO(you): scan an identifier, then decide whether it is a keyword; keyword() in
-        //            token.rs does the lookup (1.2, 1.3).
-        todo!("identifier")
+fn identifier(&mut self) {
+    while self.peek().is_ascii_alphanumeric() || self.peek() == '_' {
+        self.advance();
     }
+
+    let text: String = self.src[self.start..self.current]
+        .iter()
+        .collect();
+
+    let kind = keyword(&text).unwrap_or(TokenType::Identifier);
+
+    self.add(kind);
+}
 
     // --- primitives ---------------------------------------------------------------
 
