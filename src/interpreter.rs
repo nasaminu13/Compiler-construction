@@ -1,4 +1,3 @@
-
 use crate::ast::{Expr, Program, Resolved, Stmt};
 use crate::environment::Environment;
 use crate::token::{Token, TokenType};
