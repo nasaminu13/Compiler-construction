@@ -152,6 +152,7 @@ impl Resolver {
                 self.expression(condition);
                 self.statement(body);
             }
+            Stmt::Continue { .. } => {}
 
             // The body was resolved in its own frame above; only the name binds here.
             Stmt::Function { name, slot, .. } => {

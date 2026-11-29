@@ -55,6 +55,7 @@ pub fn statement(stmt: &Stmt, program: &Program) -> String {
                 statement(body, program)
             )
         }
+        Stmt::Continue { .. } => "(continue)".to_string(),
     }
 }
 

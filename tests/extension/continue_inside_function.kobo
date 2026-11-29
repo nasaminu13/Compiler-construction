@@ -1,0 +1,6 @@
+while (true) {
+    fun invalid() {
+        continue;
+    }
+}
+// [line 3] Error at 'continue': Cannot use 'continue' outside a loop.

@@ -103,6 +103,9 @@ pub enum Stmt {
         condition: Expr,
         body: Box<Stmt>,
     },
+    Continue {
+        line: usize,
+    },
     /// An index into `Program::functions`. Executing it binds the name in the current
     /// scope.
     Function {

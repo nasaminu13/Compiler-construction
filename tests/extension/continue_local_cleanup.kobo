@@ -1,0 +1,15 @@
+var i = 0;
+var total = 0;
+
+while (i < 4) {
+    i = i + 1;
+
+    {
+        var temp = i * 10;
+        if (i == 2) continue;
+        total = total + temp;
+    }
+}
+
+print total;
+// expect: 80

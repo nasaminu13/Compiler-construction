@@ -12,6 +12,7 @@ pub fn compile(program: &Program) -> Bytecode {
         .map(|f| {
             let mut c = Compiler::new(Chunk::new(f.name.clone(), f.params.len()), program);
             c.in_function = true;
+            c.active_locals = f.params.len();
             c.statements(&f.body);
             c.finish(f.line)
         })
@@ -27,10 +28,18 @@ pub fn compile(program: &Program) -> Bytecode {
     }
 }
 
+#[derive(Clone, Copy)]
+struct LoopContext {
+    start: usize,
+    active_locals: usize,
+}
+
 struct Compiler<'a> {
     chunk: Chunk,
     program: &'a Program,
     in_function: bool,
+    active_locals: usize,
+    loops: Vec<LoopContext>,
 }
 
 impl<'a> Compiler<'a> {
@@ -39,6 +48,8 @@ impl<'a> Compiler<'a> {
             chunk,
             program,
             in_function: false,
+            active_locals: 0,
+            loops: Vec::new(),
         }
     }
 
@@ -81,11 +92,17 @@ impl<'a> Compiler<'a> {
                 };
 
                 self.declare(&name.lexeme, *slot, line);
+
+                if slot.is_some() {
+                    self.active_locals += 1;
+                }
             }
 
             Stmt::Block { body, locals } => {
                 self.statements(body);
                 self.end_scope(*locals);
+                self.active_locals =
+                    self.active_locals.saturating_sub(*locals);
             }
 
             Stmt::If {
@@ -131,7 +148,16 @@ impl<'a> Compiler<'a> {
 
                 // Remove the truthy condition before executing the body.
                 self.chunk.write(Op::Pop, condition_line);
+
+                // Remember the locals that existed before this iteration.
+                self.loops.push(LoopContext {
+                    start: loop_start,
+                    active_locals: self.active_locals,
+                });
+
                 self.statement(body);
+
+                self.loops.pop();
 
                 // Return to the condition.
                 self.chunk.write(Op::Jump(loop_start), condition_line);
@@ -140,6 +166,25 @@ impl<'a> Compiler<'a> {
 
                 // Remove the false condition when the loop finishes.
                 self.chunk.write(Op::Pop, condition_line);
+            }
+
+            Stmt::Continue { line } => {
+                let loop_context = *self
+                    .loops
+                    .last()
+                    .expect("continue outside loop should be rejected by parser");
+
+                // Remove locals created after entering this loop iteration.
+                let locals_to_remove = self
+                    .active_locals
+                    .saturating_sub(loop_context.active_locals);
+
+                for _ in 0..locals_to_remove {
+                    self.chunk.write(Op::Pop, *line);
+                }
+
+                // Jump back to the loop condition.
+                self.chunk.write(Op::Jump(loop_context.start), *line);
             }
 
             Stmt::Function { index, name, slot } => {
@@ -154,6 +199,10 @@ impl<'a> Compiler<'a> {
                     .write(Op::Constant(constant), function.line);
 
                 self.declare(name, *slot, function.line);
+
+                if slot.is_some() {
+                    self.active_locals += 1;
+                }
             }
 
             Stmt::Return(value) => {

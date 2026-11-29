@@ -9,26 +9,32 @@ pub fn parse(tokens: Vec<Token>) -> (Program, Vec<String>) {
         tokens,
         current: 0,
         depth: 0,
+        loop_depth: 0,
         program: Program::default(),
         errors: Vec::new(),
     };
+
     while !p.at_end() {
         match p.declaration() {
             Ok(s) => p.program.stmts.push(s),
-            Err(()) => p.synchronise(),
+            Err(()) => p.synchronise(false),
         }
     }
+
     (p.program, p.errors)
 }
 
 struct Parser {
     tokens: Vec<Token>,
     current: usize,
-    /// Grammar rules currently on the Rust call stack, capped at `MAX_NESTING` because
-    /// recursive descent uses the host's stack (spec section 5.2).
+
+    /// Grammar rules currently on the Rust call stack, capped at MAX_NESTING.
     depth: usize,
-    /// `funDecl` appends to `program.functions` as the parse runs; `parse` fills in
-    /// `stmts` at the end.
+
+    /// Number of enclosing while loops in the current function.
+    loop_depth: usize,
+
+    /// Functions parsed so far and top-level statements.
     program: Program,
     errors: Vec<String>,
 }
@@ -39,7 +45,7 @@ const MAX_NESTING: usize = 250;
 type Parsed<T> = Result<T, ()>;
 
 impl Parser {
-    // --- declarations and statements ------------------------------------------------
+    // --- declarations and statements --------------------------------------------
 
     fn declaration(&mut self) -> Parsed<Stmt> {
         if self.matches(&[TokenType::Fun]) {
@@ -88,7 +94,15 @@ impl Parser {
             "Expect '{' before function body.",
         )?;
 
-        let body = self.block()?;
+        // A function cannot continue a loop belonging to its enclosing function.
+        let enclosing_loop_depth = self.loop_depth;
+        self.loop_depth = 0;
+
+        let body_result = self.block();
+
+        self.loop_depth = enclosing_loop_depth;
+
+        let body = body_result?;
 
         let function_name = name.lexeme.clone();
         let index = self.program.functions.len();
@@ -150,6 +164,10 @@ impl Parser {
             return self.while_statement();
         }
 
+        if self.matches(&[TokenType::Continue]) {
+            return self.continue_statement();
+        }
+
         if self.matches(&[TokenType::Return]) {
             return self.return_statement();
         }
@@ -174,6 +192,24 @@ impl Parser {
         self.consume(TokenType::Semicolon, "Expect ';' after return value.")?;
 
         Ok(Stmt::Return(value))
+    }
+
+    fn continue_statement(&mut self) -> Parsed<Stmt> {
+        let keyword = self.previous();
+
+        self.consume(
+            TokenType::Semicolon,
+            "Expect ';' after 'continue'.",
+        )?;
+
+        if self.loop_depth == 0 {
+            self.error_at(&keyword, "Cannot use 'continue' outside a loop.");
+            return Err(());
+        }
+
+        Ok(Stmt::Continue {
+            line: keyword.line,
+        })
     }
 
     fn if_statement(&mut self) -> Parsed<Stmt> {
@@ -205,20 +241,24 @@ impl Parser {
 
         self.consume(TokenType::RParen, "Expect ')' after while condition.")?;
 
-        let body = Box::new(self.statement()?);
+        // Only the body is inside this loop.
+        self.loop_depth += 1;
+        let body_result = self.statement();
+        self.loop_depth -= 1;
+
+        let body = Box::new(body_result?);
 
         Ok(Stmt::While { condition, body })
     }
 
-    /// The `{` is already consumed. A block holds declarations, not statements (spec
-    /// section 3.1).
+    /// The '{' is already consumed. A block holds declarations, not statements.
     fn block(&mut self) -> Parsed<Vec<Stmt>> {
         let mut statements = Vec::new();
 
         while !self.check(TokenType::RBrace) && !self.at_end() {
             match self.declaration() {
                 Ok(statement) => statements.push(statement),
-                Err(()) => self.synchronise(),
+                Err(()) => self.synchronise(true),
             }
         }
 
@@ -227,22 +267,24 @@ impl Parser {
         Ok(statements)
     }
 
-    // --- expressions, lowest precedence first --------------------------------------
+    // --- expressions, lowest precedence first -----------------------------------
 
     fn expression(&mut self) -> Parsed<Expr> {
         self.depth += 1;
+
         let result = if self.depth > MAX_NESTING {
             self.error("Too deeply nested.");
             Err(())
         } else {
             self.assignment()
         };
+
         self.depth -= 1;
         result
     }
 
-    /// `a = 1` and `a + 1` start the same way, so the left side is parsed as an ordinary
-    /// expression and checked when the `=` arrives (spec section 3.2).
+    /// `a = 1` and `a + 1` start the same way, so the left side is parsed
+    /// as an ordinary expression and checked when the '=' arrives.
     fn assignment(&mut self) -> Parsed<Expr> {
         let expr = self.or()?;
 
@@ -467,44 +509,49 @@ impl Parser {
         Err(())
     }
 
-    // --- error recovery ---------------------------------------------------------------
+    // --- error recovery -----------------------------------------------------------
 
-    /// Discard tokens until just past a `;`, or on a keyword that can only begin a
-    /// statement (spec section 5.2). It always steps over at least one token first: a
-    /// recovery that could stand still would hang on the token that caused the error.
-    fn synchronise(&mut self) {
-        self.depth = 0;
+    /// Discard tokens until just past a ';', or on a keyword that can only begin
+    /// a statement. It always steps over at least one token first.
+    fn synchronise(&mut self, inside_block: bool) {
+    self.depth = 0;
+
+    if self.at_end() {
+        return;
+    }
+
+    // Inside a block, leave its closing brace for block() to consume.
+    if inside_block && self.check(TokenType::RBrace) {
+        return;
+    }
+
+    self.current += 1;
+
+    loop {
+        if self.previous().kind == TokenType::Semicolon {
+            return;
+        }
 
         if self.at_end() {
             return;
         }
 
-        self.current += 1;
-
-        loop {
-            if self.previous().kind == TokenType::Semicolon {
-                return;
-            }
-
-            if self.at_end() {
-                return;
-            }
-
-            if matches!(
-                self.peek().kind,
-                TokenType::Fun
-                    | TokenType::Var
-                    | TokenType::If
-                    | TokenType::While
-                    | TokenType::Print
-                    | TokenType::Return
-            ) {
-                return;
-            }
-
-            self.current += 1;
+        if matches!(
+            self.peek().kind,
+            TokenType::Fun
+                | TokenType::Var
+                | TokenType::If
+                | TokenType::While
+                | TokenType::Continue
+                | TokenType::Print
+                | TokenType::Return
+        ) {
+            return;
         }
+
+        self.current += 1;
     }
+}
 
     /// Wraps a value as a literal node carrying the line of the token just consumed.
     fn literal(&self, value: Value) -> Expr {
@@ -523,6 +570,7 @@ impl Parser {
                 return true;
             }
         }
+
         false
     }
 
@@ -547,6 +595,7 @@ impl Parser {
             self.current += 1;
             return Ok(self.previous());
         }
+
         self.error(message);
         Err(())
     }
@@ -562,6 +611,7 @@ impl Parser {
         } else {
             format!("'{}'", one_line(&t.lexeme))
         };
+
         self.errors
             .push(format!("[line {}] Error at {}: {}", t.line, at, message));
     }

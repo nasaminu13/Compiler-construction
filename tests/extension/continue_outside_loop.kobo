@@ -1,0 +1,2 @@
+continue;
+// [line 1] Error at 'continue': Cannot use 'continue' outside a loop.

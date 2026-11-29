@@ -1,0 +1,17 @@
+var outer = 0;
+var total = 0;
+
+while (outer < 3) {
+    outer = outer + 1;
+    var inner = 0;
+
+    while (inner < 4) {
+        inner = inner + 1;
+        if (inner == 2) continue;
+        if (inner == 4) continue;
+        total = total + 1;
+    }
+}
+
+print total;
+// expect: 6

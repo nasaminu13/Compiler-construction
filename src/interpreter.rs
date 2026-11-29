@@ -11,6 +11,7 @@ pub struct RuntimeError {
 enum Flow {
     Error(RuntimeError),
     Return(Value),
+    Continue(usize),
 }
 
 type Exec<T> = Result<T, Flow>;
@@ -25,6 +26,12 @@ pub fn interpret(program: &Program) -> Result<(), RuntimeError> {
             Ok(()) => {}
             Err(Flow::Return(_)) => return Ok(()),
             Err(Flow::Error(e)) => return Err(e),
+            Err(Flow::Continue(line)) => {
+                return Err(RuntimeError {
+                    line,
+                    message: "Cannot use 'continue' outside a loop.".to_string(),
+                });
+            }
         }
     }
 
@@ -83,8 +90,16 @@ fn execute(stmt: &Stmt, env: &mut Environment, program: &Program) -> Exec<()> {
 
         Stmt::While { condition, body } => {
             while evaluate(condition, env, program)?.is_truthy() {
-                execute(body, env, program)?;
+                match execute(body, env, program) {
+                    Ok(()) => {}
+                    Err(Flow::Continue(_)) => continue,
+                    Err(flow) => return Err(flow),
+                }
             }
+        }
+
+        Stmt::Continue { line } => {
+            return Err(Flow::Continue(*line));
         }
 
         Stmt::Function { index, name, .. } => {
@@ -293,6 +308,12 @@ fn call(
                 Ok(()) => {}
                 Err(Flow::Return(value)) => return Ok(value),
                 Err(Flow::Error(error)) => return Err(Flow::Error(error)),
+                Err(Flow::Continue(line)) => {
+                    return Err(Flow::Error(RuntimeError {
+                        line,
+                        message: "Cannot use 'continue' outside a loop.".to_string(),
+                    }));
+                }
             }
         }
 
