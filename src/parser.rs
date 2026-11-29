@@ -514,8 +514,6 @@ impl Parser {
     /// Discard tokens until just past a ';', or on a keyword that can only begin
     /// a statement. It always steps over at least one token first.
     fn synchronise(&mut self, inside_block: bool) {
-    self.depth = 0;
-
     if self.at_end() {
         return;
     }
